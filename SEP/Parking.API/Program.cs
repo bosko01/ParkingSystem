@@ -1,6 +1,9 @@
 
 using SEP.Contracts;
 using SEP.Observability;
+using Parking.API.Application.Services;
+using Parking.API.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Serilog;
 using System.Diagnostics;
 using System.Net.Http.Json;
@@ -19,6 +22,13 @@ builder.AddSepLogging("Parking.API");
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
+
+builder.Services.AddDbContext<ParkingDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("ParkingDatabase")
+        ?? throw new InvalidOperationException(
+            "ParkingDatabase connection string nije konfigurisan.")));
+builder.Services.AddScoped<ParkingSessionActivationService>();
 
 // ==========================================
 // 3. HTTP CLIENT - PSP
