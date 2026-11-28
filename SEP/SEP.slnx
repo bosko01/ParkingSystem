@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="Bank.API/Bank.API.csproj" />
+  <Project Path="Bank.API.Tests/Bank.API.Tests.csproj" />
   <Project Path="Parking.API.Tests/Parking.API.Tests.csproj" />
   <Project Path="Parking.API/Parking.API.csproj" />
   <Project Path="PSP.API/PSP.API.csproj" />

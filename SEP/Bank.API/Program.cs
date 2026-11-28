@@ -1,6 +1,11 @@
 
 using SEP.Contracts;
 using SEP.Observability;
+using Bank.API.Application.Services;
+using Bank.API.Infrastructure.Persistence;
+using Bank.API.Security;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.EntityFrameworkCore;
 using Serilog;
 using System.Diagnostics;
 
@@ -18,6 +23,18 @@ builder.AddSepLogging("Bank.API");
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
+builder.Services.AddDbContext<BankDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("BankDatabase")
+        ?? throw new InvalidOperationException(
+            "BankDatabase connection string nije konfigurisan.")));
+builder.Services.AddScoped<BankPaymentProcessingService>();
+builder.Services
+    .AddAuthentication(BankApiKeyAuthenticationHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, BankApiKeyAuthenticationHandler>(
+        BankApiKeyAuthenticationHandler.SchemeName,
+        _ => { });
+builder.Services.AddAuthorization();
 
 // ==========================================
 // 3. POKRETANJE APLIKACIJE
@@ -97,6 +114,7 @@ try
 
     app.UseHttpsRedirection();
 
+    app.UseAuthentication();
     app.UseAuthorization();
 
     app.MapControllers();
