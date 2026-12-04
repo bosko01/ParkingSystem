@@ -1,190 +1,142 @@
-
+using System.Diagnostics;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.EntityFrameworkCore;
+using PSP.API.Application.Options;
+using PSP.API.Application.Services;
+using PSP.API.Infrastructure.Persistence;
+using PSP.API.Security;
 using SEP.Contracts;
 using SEP.Observability;
 using Serilog;
-using System.Diagnostics;
-using System.Net.Http.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// ==========================================
-// 1. LOGGING
-// ==========================================
-
 builder.AddSepLogging("PSP.API");
-
-// ==========================================
-// 2. REGISTRACIJA SERVISA
-// ==========================================
+var httpContextAccessor = new HttpContextAccessor();
+builder.Services.AddSingleton<IHttpContextAccessor>(httpContextAccessor);
+Log.Logger = Log.Logger.ForContext(new CheckoutTokenLogRedactionEnricher(httpContextAccessor));
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
+builder.Services.AddDbContext<PspDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("PspDatabase")
+        ?? throw new InvalidOperationException("PspDatabase connection string nije konfigurisan.")));
+builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+builder.Services.AddSingleton<CheckoutTokenService>();
+builder.Services.AddScoped<PspPaymentInitializationService>();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<PspOptions>, PspOptionsValidator>();
+builder.Services.AddOptions<PspOptions>()
+    .Bind(builder.Configuration.GetSection(PspOptions.SectionName))
+    .ValidateOnStart();
 
-// ==========================================
-// 3. HTTP CLIENT - KOMUNIKACIJA SA BANKOM
-// ==========================================
+builder.Services
+    .AddAuthentication(options =>
+    {
+        options.DefaultAuthenticateScheme = PspMerchantApiKeyAuthenticationHandler.SchemeName;
+        options.DefaultChallengeScheme = PspMerchantApiKeyAuthenticationHandler.SchemeName;
+    })
+    .AddScheme<AuthenticationSchemeOptions, PspMerchantApiKeyAuthenticationHandler>(
+        PspMerchantApiKeyAuthenticationHandler.SchemeName, _ => { });
+builder.Services.AddAuthorization();
 
+// Existing PSP -> Bank diagnostic communication remains available unchanged.
 builder.Services.AddHttpClient("Bank", client =>
 {
-    var bankUrl = builder.Configuration[
-        "Services:BankBaseUrl"]
-        ?? throw new InvalidOperationException(
-            "BankBaseUrl nije konfigurisan.");
+    var bankUrl = builder.Configuration["Services:BankBaseUrl"]
+        ?? throw new InvalidOperationException("BankBaseUrl nije konfigurisan.");
 
-    client.BaseAddress = new Uri(
-        bankUrl.TrimEnd('/') + "/");
-
+    client.BaseAddress = new Uri(bankUrl.TrimEnd('/') + "/");
     client.Timeout = TimeSpan.FromSeconds(10);
 });
-
-// ==========================================
-// 4. POKRETANJE APLIKACIJE
-// ==========================================
 
 try
 {
     Log.Information("Pokretanje PSP.API");
-
     var app = builder.Build();
-
-    // Automatsko logovanje HTTP zahteva
-    app.UseSepRequestLogging();
-
-    // ======================================
-    // 5. DEVELOPMENT ENDPOINTS
-    // ======================================
 
     if (app.Environment.IsDevelopment())
     {
         app.MapOpenApi();
-
-        // Provera da li PSP radi
-        app.MapGet("/debug/ping",
-            (ILogger<Program> logger) =>
+        app.MapGet("/debug/ping", (ILogger<Program> logger) =>
+        {
+            var traceId = Activity.Current?.TraceId.ToString();
+            logger.LogInformation("PSP testni zahtev. TraceId: {TraceId}", traceId);
+            return Results.Ok(new
             {
-                var traceId =
-                    Activity.Current?.TraceId.ToString();
+                Message = "PSP API radi!",
+                Service = "PSP.API",
+                TraceId = traceId,
+                Timestamp = DateTimeOffset.UtcNow
+            });
+        });
+
+        app.MapGet("/debug/trace", async (
+            IHttpClientFactory factory,
+            ILogger<Program> logger,
+            CancellationToken ct) =>
+        {
+            var traceId = Activity.Current?.TraceId.ToString();
+            logger.LogInformation("PSP primio zahtev. TraceId: {TraceId}", traceId);
+
+            try
+            {
+                var client = factory.CreateClient("Bank");
+                logger.LogInformation("PSP salje zahtev prema Bank.API");
+                var bankResponse = await client.GetFromJsonAsync<DebugTraceResponse>("debug/trace", ct);
+
+                if (bankResponse is null)
+                {
+                    logger.LogWarning("Bank.API vratio prazan odgovor");
+                    return Results.Problem("Banka je vratila prazan odgovor.", statusCode: 502);
+                }
 
                 logger.LogInformation(
-                    "PSP testni zahtev. TraceId: {TraceId}",
-                    traceId);
-
-                return Results.Ok(new
-                {
-                    Message = "PSP API radi!",
-                    Service = "PSP.API",
-                    TraceId = traceId,
-                    Timestamp = DateTimeOffset.UtcNow
-                });
-            });
-
-        // ==================================
-        // TEST KOMUNIKACIJE PSP -> BANKA
-        // ==================================
-
-        app.MapGet("/debug/trace",
-            async (
-                IHttpClientFactory factory,
-                ILogger<Program> logger,
-                CancellationToken ct) =>
+                    "PSP primio odgovor banke. BankTraceId: {BankTraceId}", bankResponse.TraceId);
+                return Results.Ok(new DebugTraceResponse(
+                    Service: "PSP.API",
+                    TraceId: traceId,
+                    Message: "PSP je kontaktirao banku.",
+                    Downstream: bankResponse));
+            }
+            catch (HttpRequestException ex)
             {
-                var traceId =
-                    Activity.Current?.TraceId.ToString();
-
-                logger.LogInformation(
-                    "PSP primio zahtev. TraceId: {TraceId}",
-                    traceId);
-
-                try
-                {
-                    // Kreiranje HTTP klijenta
-                    var client =
-                        factory.CreateClient("Bank");
-
-                    logger.LogInformation(
-                        "PSP salje zahtev prema Bank.API");
-
-                    // Pozivanje bankarskog servisa
-                    var bankResponse =
-                        await client.GetFromJsonAsync
-                            <DebugTraceResponse>(
-                                "debug/trace",
-                                ct);
-
-                    if (bankResponse is null)
-                    {
-                        logger.LogWarning(
-                            "Bank.API vratio prazan odgovor");
-
-                        return Results.Problem(
-                            "Banka je vratila prazan odgovor.",
-                            statusCode: 502);
-                    }
-
-                    logger.LogInformation(
-                        "PSP primio odgovor banke. " +
-                        "BankTraceId: {BankTraceId}",
-                        bankResponse.TraceId);
-
-                    // Vracamo odgovor zajedno
-                    // sa podacima iz Bank.API
-                    return Results.Ok(
-                        new DebugTraceResponse(
-                            Service: "PSP.API",
-                            TraceId: traceId,
-                            Message:
-                                "PSP je kontaktirao banku.",
-                            Downstream: bankResponse
-                        )
-                    );
-                }
-                catch (HttpRequestException ex)
-                {
-                    logger.LogError(
-                        ex,
-                        "Greska u komunikaciji sa Bank.API");
-
-                    return Results.Problem(
-                        "Komunikacija sa bankom nije uspela.",
-                        statusCode: 502);
-                }
-                catch (TaskCanceledException ex)
-                    when (!ct.IsCancellationRequested)
-                {
-                    logger.LogError(
-                        ex,
-                        "Bank.API nije odgovorio na vreme");
-
-                    return Results.Problem(
-                        "Banka nije odgovorila na vreme.",
-                        statusCode: 504);
-                }
-            });
+                logger.LogError(ex, "Greska u komunikaciji sa Bank.API");
+                return Results.Problem("Komunikacija sa bankom nije uspela.", statusCode: 502);
+            }
+            catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Bank.API nije odgovorio na vreme");
+                return Results.Problem("Banka nije odgovorila na vreme.", statusCode: 504);
+            }
+        });
     }
 
-    // ======================================
-    // 6. HTTP PIPELINE
-    // ======================================
-
     app.UseHttpsRedirection();
-
+    app.UseMiddleware<CheckoutRequestPathRedactionMiddleware>();
+    app.UseRouting();
+    app.UseSepRequestLogging();
+    // Checkout is a bearer-token page and permits anonymous browser access. Skip
+    // default merchant-key authentication there so framework auth logs cannot
+    // attach the original URL from the hosting scope to a log event.
+    app.UseWhen(
+        context => !context.Request.Path.StartsWithSegments("/checkout"),
+        branch => branch.UseAuthentication());
     app.UseAuthorization();
-
     app.MapControllers();
 
     Log.Information("PSP.API konfigurisan");
-
     app.Run();
 }
 catch (Exception ex)
 {
-    Log.Fatal(
-        ex,
-        "Kriticna greska u PSP.API");
-
+    Log.Fatal(ex, "Kriticna greska u PSP.API");
     throw;
 }
 finally
 {
     Log.CloseAndFlush();
 }
+
+public partial class Program { }
