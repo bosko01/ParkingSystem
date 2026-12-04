@@ -43,10 +43,14 @@ public sealed class ParkingSqlServerFixture : IAsyncLifetime
         }
 
         var connectionString = new SqlConnectionStringBuilder(ConnectionString);
-        if (!connectionString.InitialCatalog.Contains("test", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(connectionString.DataSource, @"localhost\SQLEXPRESS", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(connectionString.InitialCatalog, "SEP_Parking_Test", StringComparison.OrdinalIgnoreCase) ||
+            !connectionString.IntegratedSecurity ||
+            !string.IsNullOrEmpty(connectionString.UserID) ||
+            !string.IsNullOrEmpty(connectionString.Password))
         {
             throw new InvalidOperationException(
-                "Integration tests require a dedicated SQL Server database whose name contains 'test'.");
+                "SEP_PARKING_TEST_CONNECTION_STRING must use localhost\\SQLEXPRESS, SEP_Parking_Test, and Windows Integrated Security. Development database connections are not allowed.");
         }
 
         await using var dbContext = CreateContext();

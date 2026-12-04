@@ -2,7 +2,9 @@
 using SEP.Contracts;
 using SEP.Observability;
 using Parking.API.Application.Services;
+using Parking.API.Domain.Entities;
 using Parking.API.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 using System.Diagnostics;
@@ -23,12 +25,35 @@ builder.AddSepLogging("Parking.API");
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 
+builder.Services
+    .AddIdentityApiEndpoints<ParkingUser>(options =>
+    {
+        options.User.RequireUniqueEmail = true;
+        options.Password.RequiredLength = 12;
+        options.Password.RequireDigit = true;
+        options.Password.RequireLowercase = true;
+        options.Password.RequireUppercase = true;
+        options.Password.RequireNonAlphanumeric = true;
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
+    })
+    .AddEntityFrameworkStores<ParkingDbContext>();
+builder.Services.AddAuthorization();
+
 builder.Services.AddDbContext<ParkingDbContext>(options =>
     options.UseSqlServer(
         builder.Configuration.GetConnectionString("ParkingDatabase")
         ?? throw new InvalidOperationException(
             "ParkingDatabase connection string nije konfigurisan.")));
 builder.Services.AddScoped<ParkingSessionActivationService>();
+builder.Services.AddScoped<ParkingOrderCreationService>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddOptions<ParkingOrderCreationOptions>()
+    .BindConfiguration("ParkingOrder")
+    .Validate(options => options.PaymentWindowMinutes > 0,
+        "ParkingOrder:PaymentWindowMinutes mora biti veći od nule.")
+    .ValidateOnStart();
 
 // ==========================================
 // 3. HTTP CLIENT - PSP
@@ -173,8 +198,10 @@ try
     // ======================================
 
     app.UseHttpsRedirection();
+    app.UseAuthentication();
     app.UseAuthorization();
     app.MapControllers();
+    app.MapGroup("/api/auth").MapIdentityApi<ParkingUser>();
 
     Log.Information("Parking.API konfigurisan");
 
@@ -192,3 +219,5 @@ finally
 {
     Log.CloseAndFlush();
 }
+
+public partial class Program { }
