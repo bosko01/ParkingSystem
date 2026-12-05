@@ -24,6 +24,18 @@ public sealed class BankSqlServerFactAttribute : FactAttribute
     }
 }
 
+public sealed class BankSqlServerTheoryAttribute : TheoryAttribute
+{
+    public BankSqlServerTheoryAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(
+                BankSqlServerFactAttribute.ConnectionStringVariable)))
+        {
+            Skip = $"Set {BankSqlServerFactAttribute.ConnectionStringVariable} to the isolated localhost\\SQLEXPRESS SEP_Bank_Test database.";
+        }
+    }
+}
+
 public sealed class BankSqlServerFixture : IAsyncLifetime
 {
     private string? _connectionString;

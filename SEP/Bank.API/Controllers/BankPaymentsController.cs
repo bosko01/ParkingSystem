@@ -5,6 +5,7 @@ using Bank.API.Domain.Enums;
 using Bank.API.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Bank.API.Controllers;
 
@@ -13,21 +14,23 @@ namespace Bank.API.Controllers;
 [Route("api/bank/payments")]
 public sealed class BankPaymentsController(BankPaymentProcessingService paymentService) : ControllerBase
 {
-    [HttpPost]
-    [ProducesResponseType<BankPaymentResponse>(StatusCodes.Status201Created)]
-    [ProducesResponseType<BankPaymentResponse>(StatusCodes.Status200OK)]
+    [HttpPost("initialize")]
+    [ProducesResponseType<BankPaymentInitializationResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<BankPaymentInitializationResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<BankPaymentResponse>> Process(
-        [FromBody] BankPaymentRequest request,
+    public async Task<ActionResult<BankPaymentInitializationResponse>> Initialize(
+        [FromBody] BankPaymentInitializationRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
-            var result = await paymentService.ProcessAsync(
+            Response.Headers.CacheControl = "no-store";
+            var result = await paymentService.InitializeAsync(
                 request, DateTimeOffset.UtcNow, cancellationToken);
-            var response = ToResponse(result.Payment, result.IsReplay);
-
+            var response = ToInitializationResponse(result);
             if (result.IsReplay)
             {
                 return Ok(response);
@@ -35,8 +38,12 @@ public sealed class BankPaymentsController(BankPaymentProcessingService paymentS
 
             return CreatedAtAction(
                 nameof(GetStatus),
-                new { pspTransactionId = result.Payment.PspTransactionId },
+                new { paymentId = result.Payment.Id },
                 response);
+        }
+        catch (BankMerchantNotAllowedException)
+        {
+            return Forbid();
         }
         catch (BankPaymentRequestConflictException exception)
         {
@@ -51,53 +58,73 @@ public sealed class BankPaymentsController(BankPaymentProcessingService paymentS
         {
             return BadRequest(new ProblemDetails
             {
-                Title = "Invalid payment request",
+                Title = "Invalid bank payment initialization",
                 Detail = exception.Message,
                 Status = StatusCodes.Status400BadRequest
             });
         }
     }
 
-    /// <summary>
-    /// Returns the stored result for the PSP transaction ID. This endpoint is also API-key protected.
-    /// </summary>
-    [HttpGet("{pspTransactionId:guid}")]
-    [ProducesResponseType<BankPaymentResponse>(StatusCodes.Status200OK)]
+    /// <summary>Authenticated PSP status lookup by the bank-owned PAYMENT_ID.</summary>
+    [HttpGet("{paymentId:guid}")]
+    [ProducesResponseType<BankPaymentStatusResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<BankPaymentResponse>> GetStatus(
-        Guid pspTransactionId,
+    public async Task<ActionResult<BankPaymentStatusResponse>> GetStatus(
+        Guid paymentId,
         CancellationToken cancellationToken)
     {
-        if (pspTransactionId == Guid.Empty)
+        if (paymentId == Guid.Empty)
         {
             return BadRequest();
         }
 
-        var payment = await paymentService.FindByPspTransactionIdAsync(
-            pspTransactionId, cancellationToken);
-
-        return payment is null
-            ? NotFound()
-            : Ok(ToResponse(payment, isReplay: false));
+        var payment = await paymentService.FindByPaymentIdAsync(paymentId, cancellationToken);
+        return payment is null ? NotFound() : Ok(ToStatusResponse(payment));
     }
 
-    private static BankPaymentResponse ToResponse(BankPayment payment, bool isReplay) => new(
+    private static BankPaymentInitializationResponse ToInitializationResponse(
+        BankPaymentInitializationResult result) => new(
+        result.Payment.Id,
+        result.Payment.PspTransactionId,
+        result.Payment.AmountMinor,
+        result.Payment.Currency,
+        result.Payment.Status,
+        result.Payment.PaymentExpiresAtUtc,
+        result.Payment.FormExpiresAtUtc,
+        result.PaymentUrl,
+        result.IsReplay);
+
+    internal static BankPaymentStatusResponse ToStatusResponse(BankPayment payment) => new(
         payment.Id,
         payment.PspTransactionId,
         payment.AmountMinor,
         payment.Currency,
         payment.Status,
         payment.DeclineReason,
+        payment.GlobalTransactionId,
         payment.ProcessedAtUtc,
-        isReplay);
+        payment.AcquirerTimestampUtc);
 }
 
-public sealed record BankPaymentResponse(
-    Guid BankPaymentId,
+public sealed record BankPaymentInitializationResponse(
+    Guid PaymentId,
+    Guid PspTransactionId,
+    long AmountMinor,
+    string Currency,
+    BankPaymentStatus Status,
+    DateTimeOffset PaymentExpiresAtUtc,
+    DateTimeOffset FormExpiresAtUtc,
+    string PaymentUrl,
+    bool IsReplay);
+
+public sealed record BankPaymentStatusResponse(
+    Guid PaymentId,
     Guid PspTransactionId,
     long AmountMinor,
     string Currency,
     BankPaymentStatus Status,
     BankPaymentDeclineReason? DeclineReason,
-    DateTimeOffset ProcessedAtUtc,
-    bool IsReplay);
+    Guid? GlobalTransactionId,
+    DateTimeOffset? ProcessedAtUtc,
+    DateTimeOffset? AcquirerTimestampUtc);

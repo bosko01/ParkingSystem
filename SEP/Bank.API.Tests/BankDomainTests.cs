@@ -62,25 +62,84 @@ public sealed class BankDomainTests
     }
 
     [Fact]
-    public void BankPayment_CreateReserved_StoresAttemptWithoutSensitiveCardData()
+    public void BankPayment_CreateAwaitingCardEntry_StoresLockedInitializationAndIndependentIds()
     {
-        var now = DateTimeOffset.UtcNow;
-        var payment = BankPayment.CreateReserved(
-            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1_000, "RSD",
-            new string('A', 64), now);
+        var created = new DateTimeOffset(2030, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var pspId = Guid.NewGuid();
+        var payment = CreateAwaitingPayment(pspId, created);
 
         Assert.NotEqual(Guid.Empty, payment.Id);
-        Assert.Equal(BankPaymentStatus.Reserved, payment.Status);
-        Assert.Null(payment.DeclineReason);
-        Assert.Equal(now, payment.CreatedAtUtc);
-        Assert.Equal(now, payment.ProcessedAtUtc);
+        Assert.NotEqual(payment.Id, payment.PspTransactionId);
+        Assert.Equal(BankPaymentStatus.AwaitingCardEntry, payment.Status);
+        Assert.Equal(30_000, payment.AmountMinor);
+        Assert.Equal("RSD", payment.Currency);
+        Assert.Null(payment.GlobalTransactionId);
+        Assert.Null(payment.ProcessedAtUtc);
+        Assert.Equal(created, payment.CreatedAtUtc);
+        Assert.Equal(created.AddMinutes(10), payment.FormExpiresAtUtc);
     }
 
     [Fact]
-    public void BankPayment_CreateDeclined_RequiresADeclineReason()
+    public void BankPayment_MarkReserved_RequiresAwaitingStateAndDistinctGlobalId()
     {
-        Assert.Throws<ArgumentException>(() => BankPayment.CreateDeclined(
-            Guid.NewGuid(), null, null, 1_000, "RSD", (BankPaymentDeclineReason)99,
-            new string('B', 64), DateTimeOffset.UtcNow));
+        var payment = CreateAwaitingPayment(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var processedAt = DateTimeOffset.UtcNow.AddSeconds(1);
+
+        payment.MarkReserved(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), processedAt);
+
+        Assert.Equal(BankPaymentStatus.Reserved, payment.Status);
+        Assert.Equal(processedAt, payment.AcquirerTimestampUtc);
+        Assert.Equal(payment.AcquirerTimestampUtc, payment.ProcessedAtUtc);
+        Assert.Throws<InvalidOperationException>(() =>
+            payment.MarkDeclined(BankPaymentDeclineReason.InvalidCard, Guid.NewGuid(), processedAt));
     }
+
+    [Fact]
+    public void BankPayment_MarkDeclined_RequiresAwaitingStateAndValidReason()
+    {
+        var payment = CreateAwaitingPayment(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var timestamp = DateTimeOffset.UtcNow;
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            payment.MarkDeclined((BankPaymentDeclineReason)99, Guid.NewGuid(), timestamp));
+
+        payment.MarkDeclined(BankPaymentDeclineReason.InvalidCard, Guid.NewGuid(), timestamp);
+
+        Assert.Equal(BankPaymentStatus.Declined, payment.Status);
+        Assert.Equal(BankPaymentDeclineReason.InvalidCard, payment.DeclineReason);
+        Assert.Null(payment.AcquirerTimestampUtc);
+        Assert.Equal(timestamp, payment.ProcessedAtUtc);
+        Assert.NotEqual(payment.Id, payment.GlobalTransactionId);
+        Assert.NotEqual(payment.PspTransactionId, payment.GlobalTransactionId);
+        Assert.Throws<InvalidOperationException>(() =>
+            payment.MarkReserved(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), timestamp));
+    }
+
+    [Fact]
+    public void BankPayment_CreateAwaitingCardEntry_RejectsInvalidValuesAndFormExpiry()
+    {
+        var now = DateTimeOffset.UtcNow;
+        Assert.Throws<ArgumentOutOfRangeException>(() => CreateAwaitingPayment(Guid.NewGuid(), now, amount: 0));
+        Assert.Throws<ArgumentException>(() => CreateAwaitingPayment(Guid.NewGuid(), now, merchantId: "bad|merchant"));
+        Assert.Throws<ArgumentException>(() => CreateAwaitingPayment(Guid.NewGuid(), now, formExpiresAtUtc: now));
+    }
+
+    private static BankPayment CreateAwaitingPayment(
+        Guid pspId,
+        DateTimeOffset created,
+        long amount = 30_000,
+        string merchantId = "SEP_BANK_MERCHANT",
+        DateTimeOffset? formExpiresAtUtc = null) =>
+        BankPayment.CreateAwaitingCardEntry(
+            merchantId,
+            pspId,
+            "123456",
+            created,
+            amount,
+            "RSD",
+            created,
+            created.AddMinutes(15),
+            formExpiresAtUtc ?? created.AddMinutes(10),
+            new string('A', 64),
+            new string('B', 64));
 }

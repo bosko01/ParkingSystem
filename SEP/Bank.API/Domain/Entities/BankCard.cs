@@ -14,7 +14,9 @@ public sealed class BankCard
         Guid cardToken,
         BankCardStatus status,
         int expiryMonth,
-        int expiryYear)
+        int expiryYear,
+        string? panFingerprint,
+        string? cardholderNameFingerprint)
     {
         Id = id;
         BankAccountId = bankAccountId;
@@ -22,6 +24,8 @@ public sealed class BankCard
         Status = status;
         ExpiryMonth = expiryMonth;
         ExpiryYear = expiryYear;
+        PanFingerprint = panFingerprint;
+        CardholderNameFingerprint = cardholderNameFingerprint;
     }
 
     public Guid Id { get; private set; }
@@ -31,13 +35,21 @@ public sealed class BankCard
     public int ExpiryMonth { get; private set; }
     public int ExpiryYear { get; private set; }
 
+    /// <summary>Keyed HMAC of the normalized synthetic PAN. The PAN itself is never stored.</summary>
+    public string? PanFingerprint { get; private set; }
+
+    /// <summary>Keyed HMAC of the normalized cardholder name; no submitted form value is stored.</summary>
+    public string? CardholderNameFingerprint { get; private set; }
+
     public static BankCard Create(
         Guid id,
         Guid bankAccountId,
         Guid cardToken,
         BankCardStatus status,
         int expiryMonth,
-        int expiryYear)
+        int expiryYear,
+        string? panFingerprint = null,
+        string? cardholderNameFingerprint = null)
     {
         EnsureGuid(id, nameof(id));
         EnsureGuid(bankAccountId, nameof(bankAccountId));
@@ -58,7 +70,23 @@ public sealed class BankCard
             throw new ArgumentOutOfRangeException(nameof(expiryYear));
         }
 
-        return new BankCard(id, bankAccountId, cardToken, status, expiryMonth, expiryYear);
+        if ((panFingerprint is null) != (cardholderNameFingerprint is null))
+        {
+            throw new ArgumentException("Otisci PAN-a i imena vlasnika moraju biti navedeni zajedno.");
+        }
+
+        ValidateFingerprint(panFingerprint, nameof(panFingerprint));
+        ValidateFingerprint(cardholderNameFingerprint, nameof(cardholderNameFingerprint));
+
+        return new BankCard(
+            id,
+            bankAccountId,
+            cardToken,
+            status,
+            expiryMonth,
+            expiryYear,
+            panFingerprint,
+            cardholderNameFingerprint);
     }
 
     public bool IsExpiredAt(DateTimeOffset businessTimeUtc)
@@ -70,6 +98,31 @@ public sealed class BankCard
 
     public bool IsUsableAt(DateTimeOffset businessTimeUtc) =>
         Status == BankCardStatus.Active && !IsExpiredAt(businessTimeUtc);
+
+    /// <summary>
+    /// Associates an existing synthetic CardToken with one HMAC PAN/name mapping.
+    /// It is intended for explicit development provisioning and cannot replace a mapping.
+    /// </summary>
+    public void ConfigureCardEntryFingerprints(string panFingerprint, string cardholderNameFingerprint)
+    {
+        ValidateFingerprint(panFingerprint, nameof(panFingerprint));
+        ValidateFingerprint(cardholderNameFingerprint, nameof(cardholderNameFingerprint));
+
+        if (PanFingerprint is null && CardholderNameFingerprint is null)
+        {
+            PanFingerprint = panFingerprint;
+            CardholderNameFingerprint = cardholderNameFingerprint;
+            return;
+        }
+
+        if (string.Equals(PanFingerprint, panFingerprint, StringComparison.Ordinal) &&
+            string.Equals(CardholderNameFingerprint, cardholderNameFingerprint, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        throw new InvalidOperationException("Sintetička kartica već ima drugačije podatke za mapiranje.");
+    }
 
     public void Block()
     {
@@ -113,6 +166,15 @@ public sealed class BankCard
         if (value == Guid.Empty)
         {
             throw new ArgumentException("Identifikator ne sme biti prazan.", parameterName);
+        }
+    }
+
+    private static void ValidateFingerprint(string? value, string parameterName)
+    {
+        if (value is not null &&
+            (value.Length != 64 || value.Any(character => !Uri.IsHexDigit(character))))
+        {
+            throw new ArgumentException("Otisak kartice mora biti SHA-256 heksadecimalna vrednost.", parameterName);
         }
     }
 }

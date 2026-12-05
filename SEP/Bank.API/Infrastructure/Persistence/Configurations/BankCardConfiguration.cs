@@ -14,6 +14,15 @@ public sealed class BankCardConfiguration : IEntityTypeConfiguration<BankCard>
             table.HasCheckConstraint("CK_BankCards_Status", "[Status] IN (1, 2, 3)");
             table.HasCheckConstraint("CK_BankCards_ExpiryMonth", "[ExpiryMonth] BETWEEN 1 AND 12");
             table.HasCheckConstraint("CK_BankCards_ExpiryYear", "[ExpiryYear] >= 2000");
+            table.HasCheckConstraint(
+                "CK_BankCards_FingerprintPair",
+                "([PanFingerprint] IS NULL AND [CardholderNameFingerprint] IS NULL) OR " +
+                "([PanFingerprint] IS NOT NULL AND [CardholderNameFingerprint] IS NOT NULL)");
+            table.HasCheckConstraint(
+                "CK_BankCards_PanFingerprint", "[PanFingerprint] IS NULL OR LEN([PanFingerprint]) = 64");
+            table.HasCheckConstraint(
+                "CK_BankCards_NameFingerprint",
+                "[CardholderNameFingerprint] IS NULL OR LEN([CardholderNameFingerprint]) = 64");
         });
 
         builder.HasKey(card => card.Id);
@@ -29,12 +38,22 @@ public sealed class BankCardConfiguration : IEntityTypeConfiguration<BankCard>
         builder.Property(card => card.ExpiryYear)
             .HasColumnType("int")
             .IsRequired();
+        builder.Property(card => card.PanFingerprint)
+            .HasColumnType("char(64)")
+            .UseCollation("Latin1_General_100_BIN2");
+        builder.Property(card => card.CardholderNameFingerprint)
+            .HasColumnType("char(64)")
+            .UseCollation("Latin1_General_100_BIN2");
 
         builder.HasIndex(card => card.CardToken)
             .IsUnique()
             .HasDatabaseName("UX_BankCards_CardToken");
         builder.HasIndex(card => card.BankAccountId)
             .HasDatabaseName("IX_BankCards_BankAccountId");
+        builder.HasIndex(card => card.PanFingerprint)
+            .IsUnique()
+            .HasFilter("[PanFingerprint] IS NOT NULL")
+            .HasDatabaseName("UX_BankCards_PanFingerprint");
 
         builder.HasOne<BankAccount>()
             .WithMany()

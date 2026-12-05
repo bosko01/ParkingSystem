@@ -76,11 +76,19 @@ namespace Bank.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CardToken")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("CardholderNameFingerprint")
+                        .HasColumnType("char(64)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<int>("ExpiryMonth")
                         .HasColumnType("int");
 
                     b.Property<int>("ExpiryYear")
                         .HasColumnType("int");
+
+                    b.Property<string>("PanFingerprint")
+                        .HasColumnType("char(64)")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<int>("Status")
                         .HasColumnType("int");
@@ -94,11 +102,22 @@ namespace Bank.API.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_BankCards_CardToken");
 
+                    b.HasIndex("PanFingerprint")
+                        .IsUnique()
+                        .HasDatabaseName("UX_BankCards_PanFingerprint")
+                        .HasFilter("[PanFingerprint] IS NOT NULL");
+
                     b.ToTable("BankCards", "bank", t =>
                         {
                             t.HasCheckConstraint("CK_BankCards_ExpiryMonth", "[ExpiryMonth] BETWEEN 1 AND 12");
 
                             t.HasCheckConstraint("CK_BankCards_ExpiryYear", "[ExpiryYear] >= 2000");
+
+                            t.HasCheckConstraint("CK_BankCards_FingerprintPair", "([PanFingerprint] IS NULL AND [CardholderNameFingerprint] IS NULL) OR ([PanFingerprint] IS NOT NULL AND [CardholderNameFingerprint] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_BankCards_NameFingerprint", "[CardholderNameFingerprint] IS NULL OR LEN([CardholderNameFingerprint]) = 64");
+
+                            t.HasCheckConstraint("CK_BankCards_PanFingerprint", "[PanFingerprint] IS NULL OR LEN([PanFingerprint]) = 64");
 
                             t.HasCheckConstraint("CK_BankCards_Status", "[Status] IN (1, 2, 3)");
                         });
@@ -120,6 +139,9 @@ namespace Bank.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("AcquirerTimestampUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
                     b.Property<long>("AmountMinor")
                         .HasColumnType("bigint");
 
@@ -140,7 +162,29 @@ namespace Bank.API.Infrastructure.Persistence.Migrations
                     b.Property<int?>("DeclineReason")
                         .HasColumnType("int");
 
-                    b.Property<DateTimeOffset>("ProcessedAtUtc")
+                    b.Property<DateTimeOffset>("FormExpiresAtUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<string>("FormTokenHash")
+                        .IsRequired()
+                        .HasColumnType("char(64)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid?>("GlobalTransactionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MerchantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset>("PaymentExpiresAtUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<DateTimeOffset?>("ProcessedAtUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<DateTimeOffset>("PspTimestampUtc")
                         .HasColumnType("datetimeoffset(7)");
 
                     b.Property<Guid>("PspTransactionId")
@@ -150,6 +194,16 @@ namespace Bank.API.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("char(64)")
                         .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Stan")
+                        .IsRequired()
+                        .HasColumnType("varchar(12)");
 
                     b.Property<int>("Status")
                         .HasColumnType("int");
@@ -161,6 +215,11 @@ namespace Bank.API.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("BankCardId")
                         .HasDatabaseName("IX_BankPayments_BankCardId");
+
+                    b.HasIndex("GlobalTransactionId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_BankPayments_GlobalTransactionId")
+                        .HasFilter("[GlobalTransactionId] IS NOT NULL");
 
                     b.HasIndex("PspTransactionId")
                         .IsUnique()
@@ -174,13 +233,21 @@ namespace Bank.API.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_BankPayments_Currency", "[Currency] LIKE '[A-Z][A-Z][A-Z]'");
 
-                            t.HasCheckConstraint("CK_BankPayments_DeclineReason", "[DeclineReason] IS NULL OR [DeclineReason] IN (1, 2, 3, 4, 5)");
+                            t.HasCheckConstraint("CK_BankPayments_DeclineReason", "[DeclineReason] IS NULL OR [DeclineReason] IN (1, 2, 3, 4, 5, 6, 7)");
 
-                            t.HasCheckConstraint("CK_BankPayments_ProcessedAfterCreated", "[ProcessedAtUtc] >= [CreatedAtUtc]");
+                            t.HasCheckConstraint("CK_BankPayments_FormExpiry", "[FormExpiresAtUtc] <= [PaymentExpiresAtUtc]");
 
-                            t.HasCheckConstraint("CK_BankPayments_Status", "[Status] IN (1, 2)");
+                            t.HasCheckConstraint("CK_BankPayments_IndependentIds", "[Id] <> [PspTransactionId] AND ([GlobalTransactionId] IS NULL OR ([GlobalTransactionId] <> [Id] AND [GlobalTransactionId] <> [PspTransactionId]))");
 
-                            t.HasCheckConstraint("CK_BankPayments_Status_DeclineReason", "([Status] = 1 AND [DeclineReason] IS NULL) OR ([Status] = 2 AND [DeclineReason] IS NOT NULL)");
+                            t.HasCheckConstraint("CK_BankPayments_FormTokenHash", "LEN([FormTokenHash]) = 64");
+
+                            t.HasCheckConstraint("CK_BankPayments_ProcessedAfterCreated", "[ProcessedAtUtc] IS NULL OR [ProcessedAtUtc] >= [CreatedAtUtc]");
+
+                            t.HasCheckConstraint("CK_BankPayments_RequestFingerprint", "LEN([RequestFingerprint]) = 64");
+
+                            t.HasCheckConstraint("CK_BankPayments_Status", "[Status] IN (1, 2, 3)");
+
+                            t.HasCheckConstraint("CK_BankPayments_Status_Outcome", "([Status] = 3 AND [DeclineReason] IS NULL AND [BankAccountId] IS NULL AND [BankCardId] IS NULL AND [GlobalTransactionId] IS NULL AND [AcquirerTimestampUtc] IS NULL AND [ProcessedAtUtc] IS NULL) OR ([Status] = 1 AND [DeclineReason] IS NULL AND [BankAccountId] IS NOT NULL AND [BankCardId] IS NOT NULL AND (([MerchantId] = '!LEGACY!' AND [GlobalTransactionId] IS NULL) OR ([MerchantId] <> '!LEGACY!' AND [GlobalTransactionId] IS NOT NULL)) AND [AcquirerTimestampUtc] IS NOT NULL AND [ProcessedAtUtc] IS NOT NULL) OR ([Status] = 2 AND [DeclineReason] IS NOT NULL AND [AcquirerTimestampUtc] IS NULL AND [ProcessedAtUtc] IS NOT NULL AND (([MerchantId] = '!LEGACY!' AND [GlobalTransactionId] IS NULL) OR ([MerchantId] <> '!LEGACY!' AND [GlobalTransactionId] IS NOT NULL)) AND (([BankAccountId] IS NULL AND [BankCardId] IS NULL) OR ([BankAccountId] IS NOT NULL AND [BankCardId] IS NOT NULL)))");
                         });
                 });
 
