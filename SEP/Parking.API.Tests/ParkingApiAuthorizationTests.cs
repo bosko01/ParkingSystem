@@ -112,6 +112,9 @@ public sealed class ParkingApiAuthorizationTests(ParkingSqlServerFixture fixture
                     ["ConnectionStrings:ParkingDatabase"] =
                         _connectionString,
                     ["Services:PspBaseUrl"] = "https://localhost:7186",
+                    ["PspIntegration:MerchantId"] = "a1000000-0000-4000-8000-000000000001",
+                    ["PspIntegration:ApiKey"] = new string('T', 48),
+                    ["PspIntegration:TimeoutSeconds"] = "10",
                     ["ParkingOrder:PaymentWindowMinutes"] = "10"
                 }));
             builder.ConfigureServices(services => services

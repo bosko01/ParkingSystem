@@ -60,6 +60,11 @@ public sealed class ParkingOrder
     public DateTimeOffset PaymentExpiresAtUtc { get; private set; }
     public DateTimeOffset? SourceSessionExpiresAtUtc { get; private set; }
     public DateTimeOffset? AppliedAtUtc { get; private set; }
+    public PspInitializationStatus PspInitializationState { get; private set; }
+    public Guid? PspMerchantId { get; private set; }
+    public DateTimeOffset? PspMerchantTimestampUtc { get; private set; }
+    public Guid? PspTransactionId { get; private set; }
+    public byte[] RowVersion { get; private set; } = [];
 
     public static ParkingOrder Create(
         Guid userId,
@@ -160,6 +165,99 @@ public sealed class ParkingOrder
             orderId, userId, vehicleId, zoneId, locationId, tariffId,
             kind, targetSessionId, durationMinutes, amountMinor, currency,
             idempotencyKey, createdUtc, paymentExpiresUtc, sourceExpiresUtc);
+    }
+
+    /// <summary>Persists the first stable timestamp before contacting PSP.API.</summary>
+    public bool StartPspInitialization(Guid pspMerchantId, DateTimeOffset merchantTimestampUtc)
+    {
+        if (Status != ParkingOrderStatus.PendingPayment)
+        {
+            throw new InvalidOperationException("Samo nalog na čekanju plaćanja može se poslati PSP-u.");
+        }
+
+        if (PspInitializationState != PspInitializationStatus.NotStarted)
+        {
+            return false;
+        }
+
+        if (pspMerchantId == Guid.Empty)
+        {
+            throw new ArgumentException("PSP MerchantId ne sme biti prazan.", nameof(pspMerchantId));
+        }
+
+        if (merchantTimestampUtc == default)
+        {
+            throw new ArgumentException("MerchantTimestamp mora biti postavljen.", nameof(merchantTimestampUtc));
+        }
+
+        var timestampUtc = merchantTimestampUtc.ToUniversalTime();
+        if (timestampUtc >= PaymentExpiresAtUtc)
+        {
+            throw new InvalidOperationException("PSP transakcija ne može biti započeta nakon roka naloga.");
+        }
+
+        PspMerchantId = pspMerchantId;
+        PspMerchantTimestampUtc = timestampUtc;
+        PspInitializationState = PspInitializationStatus.InProgress;
+        return true;
+    }
+
+    public bool MarkPspInitializationTemporarilyUnavailable() =>
+        MarkPspInitializationIssue(PspInitializationStatus.TemporarilyUnavailable);
+
+    public bool MarkPspInitializationUnknown() =>
+        MarkPspInitializationIssue(PspInitializationStatus.Unknown);
+
+    public bool MarkPspInitializationRejected() =>
+        MarkPspInitializationIssue(PspInitializationStatus.Rejected);
+
+    /// <summary>Records the PSP transaction ID returned for this stable order request.</summary>
+    public bool MarkPspInitialized(Guid pspTransactionId)
+    {
+        if (pspTransactionId == Guid.Empty)
+        {
+            throw new ArgumentException("PSP transaction ID ne sme biti prazan.", nameof(pspTransactionId));
+        }
+
+        if (PspMerchantTimestampUtc is null)
+        {
+            throw new InvalidOperationException("PSP odgovor se ne može sačuvati pre trajnog zapisa zahteva.");
+        }
+
+        if (PspInitializationState == PspInitializationStatus.Initialized)
+        {
+            if (PspTransactionId != pspTransactionId)
+            {
+                throw new InvalidOperationException("PSP je vratio drugi transaction ID za isti parking nalog.");
+            }
+
+            return false;
+        }
+
+        if (PspInitializationState == PspInitializationStatus.Rejected)
+        {
+            throw new InvalidOperationException("Odbijena PSP inicijalizacija ne može postati uspešna bez usaglašavanja.");
+        }
+
+        PspTransactionId = pspTransactionId;
+        PspInitializationState = PspInitializationStatus.Initialized;
+        return true;
+    }
+
+    private bool MarkPspInitializationIssue(PspInitializationStatus status)
+    {
+        if (PspMerchantTimestampUtc is null)
+        {
+            throw new InvalidOperationException("PSP ishod se ne može sačuvati pre trajnog zapisa zahteva.");
+        }
+
+        if (PspInitializationState is PspInitializationStatus.Initialized or PspInitializationStatus.Rejected)
+        {
+            return false;
+        }
+
+        PspInitializationState = status;
+        return true;
     }
 
     /// <summary>

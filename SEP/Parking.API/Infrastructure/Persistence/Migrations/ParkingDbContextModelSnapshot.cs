@@ -192,6 +192,24 @@ namespace Parking.API.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("PaymentExpiresAtUtc")
                         .HasColumnType("datetimeoffset(7)");
 
+                    b.Property<int>("PspInitializationState")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("PspMerchantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("PspMerchantTimestampUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<Guid?>("PspTransactionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.Property<DateTimeOffset?>("SourceSessionExpiresAtUtc")
                         .HasColumnType("datetimeoffset(7)");
 
@@ -214,6 +232,11 @@ namespace Parking.API.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PspTransactionId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ParkingOrders_PspTransactionId")
+                        .HasFilter("[PspTransactionId] IS NOT NULL");
 
                     b.HasIndex("TargetSessionId")
                         .HasDatabaseName("IX_ParkingOrders_TargetSessionId");
@@ -239,6 +262,10 @@ namespace Parking.API.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_ParkingOrders_Kind", "[Kind] IN (1, 2)");
 
                             t.HasCheckConstraint("CK_ParkingOrders_PaymentExpiry_AfterCreated", "[PaymentExpiresAtUtc] > [CreatedAtUtc]");
+
+                            t.HasCheckConstraint("CK_ParkingOrders_PspInitializationData", "([PspInitializationState] = 0 AND [PspMerchantId] IS NULL AND [PspMerchantTimestampUtc] IS NULL AND [PspTransactionId] IS NULL) OR ([PspInitializationState] <> 0 AND [PspMerchantId] IS NOT NULL AND [PspMerchantTimestampUtc] IS NOT NULL AND (([PspInitializationState] = 4 AND [PspTransactionId] IS NOT NULL) OR ([PspInitializationState] <> 4 AND [PspTransactionId] IS NULL)))");
+
+                            t.HasCheckConstraint("CK_ParkingOrders_PspInitializationStatus", "[PspInitializationState] IN (0, 1, 2, 3, 4, 5)");
 
                             t.HasCheckConstraint("CK_ParkingOrders_Status", "[Status] BETWEEN 1 AND 7");
                         });

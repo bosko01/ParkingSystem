@@ -54,6 +54,26 @@ public sealed class ParkingSessionActivationService(ParkingDbContext dbContext)
             await transaction.CommitAsync(cancellationToken);
             return session;
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            dbContext.ChangeTracker.Clear();
+
+            // ParkingOrder now has a rowversion as well as ParkingSession. When
+            // another request committed the same activation first, return its session.
+            var existingSession = await dbContext.ParkingSessions
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    session => session.InitialOrderId == orderId,
+                    cancellationToken);
+
+            if (existingSession is not null)
+            {
+                return existingSession;
+            }
+
+            throw;
+        }
         catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
         {
             await transaction.RollbackAsync(cancellationToken);

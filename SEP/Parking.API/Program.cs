@@ -1,6 +1,7 @@
 
 using SEP.Contracts;
 using SEP.Observability;
+using Parking.API.Application.Options;
 using Parking.API.Application.Services;
 using Parking.API.Domain.Entities;
 using Parking.API.Infrastructure.Persistence;
@@ -48,11 +49,20 @@ builder.Services.AddDbContext<ParkingDbContext>(options =>
             "ParkingDatabase connection string nije konfigurisan.")));
 builder.Services.AddScoped<ParkingSessionActivationService>();
 builder.Services.AddScoped<ParkingOrderCreationService>();
+builder.Services.AddScoped<ParkingPspCheckoutService>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddOptions<ParkingOrderCreationOptions>()
     .BindConfiguration("ParkingOrder")
     .Validate(options => options.PaymentWindowMinutes > 0,
         "ParkingOrder:PaymentWindowMinutes mora biti veći od nule.")
+    .ValidateOnStart();
+
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<PspIntegrationOptions>,
+    PspIntegrationOptionsValidator>();
+builder.Services.AddOptions<PspIntegrationOptions>()
+    .Bind(builder.Configuration.GetSection(PspIntegrationOptions.SectionName))
+    .PostConfigure(options =>
+        options.BaseUrl = builder.Configuration["Services:PspBaseUrl"] ?? string.Empty)
     .ValidateOnStart();
 
 // ==========================================
@@ -70,6 +80,17 @@ builder.Services.AddHttpClient("PSP", client =>
         pspUrl.TrimEnd('/') + "/");
 
     client.Timeout = TimeSpan.FromSeconds(10);
+});
+
+builder.Services.AddHttpClient<PspTransactionClient>((services, client) =>
+{
+    var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<PspIntegrationOptions>>().Value;
+    client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/", UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    // Never forward the merchant API key to a redirect target returned by a remote server.
+    AllowAutoRedirect = false
 });
 
 // ==========================================

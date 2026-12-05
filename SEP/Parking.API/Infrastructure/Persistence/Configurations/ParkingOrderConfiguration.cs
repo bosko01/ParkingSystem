@@ -33,6 +33,15 @@ public sealed class ParkingOrderConfiguration : IEntityTypeConfiguration<Parking
                 "CK_ParkingOrders_AppliedAt_MatchesStatus",
                 "([Status] = 3 AND [AppliedAtUtc] IS NOT NULL) OR " +
                 "([Status] <> 3 AND [AppliedAtUtc] IS NULL)");
+            table.HasCheckConstraint(
+                "CK_ParkingOrders_PspInitializationStatus",
+                "[PspInitializationState] IN (0, 1, 2, 3, 4, 5)");
+            table.HasCheckConstraint(
+                "CK_ParkingOrders_PspInitializationData",
+                "([PspInitializationState] = 0 AND [PspMerchantId] IS NULL AND [PspMerchantTimestampUtc] IS NULL AND [PspTransactionId] IS NULL) OR " +
+                "([PspInitializationState] <> 0 AND [PspMerchantId] IS NOT NULL AND [PspMerchantTimestampUtc] IS NOT NULL AND " +
+                "(([PspInitializationState] = 4 AND [PspTransactionId] IS NOT NULL) OR " +
+                "([PspInitializationState] <> 4 AND [PspTransactionId] IS NULL)))");
         });
 
         builder.HasKey(order => order.Id);
@@ -77,6 +86,15 @@ public sealed class ParkingOrderConfiguration : IEntityTypeConfiguration<Parking
             .HasColumnType("datetimeoffset(7)");
         builder.Property(order => order.AppliedAtUtc)
             .HasColumnType("datetimeoffset(7)");
+        builder.Property(order => order.PspInitializationState)
+            .HasConversion<int>()
+            .IsRequired();
+        builder.Property(order => order.PspMerchantId);
+        builder.Property(order => order.PspMerchantTimestampUtc)
+            .HasColumnType("datetimeoffset(7)");
+        builder.Property(order => order.PspTransactionId);
+        builder.Property(order => order.RowVersion)
+            .IsRowVersion();
 
         builder.HasIndex(order => new { order.UserId, order.IdempotencyKey })
             .IsUnique()
@@ -84,6 +102,11 @@ public sealed class ParkingOrderConfiguration : IEntityTypeConfiguration<Parking
 
         builder.HasIndex(order => order.TargetSessionId)
             .HasDatabaseName("IX_ParkingOrders_TargetSessionId");
+
+        builder.HasIndex(order => order.PspTransactionId)
+            .IsUnique()
+            .HasFilter("[PspTransactionId] IS NOT NULL")
+            .HasDatabaseName("UX_ParkingOrders_PspTransactionId");
 
         builder.HasOne<ParkingSession>()
             .WithMany()
