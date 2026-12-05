@@ -11,7 +11,9 @@ namespace PSP.API.Controllers;
 [ApiController]
 [Authorize(AuthenticationSchemes = PspMerchantApiKeyAuthenticationHandler.SchemeName)]
 [Route("api/psp/transactions")]
-public sealed class PspTransactionsController(PspPaymentInitializationService paymentService) : ControllerBase
+public sealed class PspTransactionsController(
+    PspPaymentInitializationService paymentService,
+    PspBankPaymentService bankPaymentService) : ControllerBase
 {
     [HttpPost]
     [ProducesResponseType<PspTransactionResponse>(StatusCodes.Status201Created)]
@@ -68,11 +70,26 @@ public sealed class PspTransactionsController(PspPaymentInitializationService pa
             return NotFound();
         }
 
-        var payment = await paymentService.GetStatusAsync(
-            GetAuthenticatedMerchantId(), pspTransactionId, cancellationToken);
-        return payment is null
-            ? NotFound()
-            : Ok(ToResponse(payment, checkoutUrl: null, isReplay: false));
+        try
+        {
+            var payment = await bankPaymentService.RefreshStatusAsync(
+                GetAuthenticatedMerchantId(), pspTransactionId, cancellationToken);
+            return payment is null
+                ? NotFound()
+                : Ok(ToResponse(payment, checkoutUrl: null, isReplay: false));
+        }
+        catch (PspBankTemporarilyUnavailableException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                ToProblem("Bank status unavailable", "Bank.API status trenutno nije dostupan.",
+                    StatusCodes.Status503ServiceUnavailable));
+        }
+        catch (PspBankOutcomeUnknownException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                ToProblem("Bank status unresolved", "Bankarski ishod nije moguće pouzdano potvrditi.",
+                    StatusCodes.Status503ServiceUnavailable));
+        }
     }
 
     private Guid GetAuthenticatedMerchantId()

@@ -18,6 +18,15 @@ builder.Services.AddSingleton<IHttpContextAccessor>(httpContextAccessor);
 Log.Logger = Log.Logger.ForContext(new CheckoutTokenLogRedactionEnricher(httpContextAccessor));
 
 builder.Services.AddControllers();
+builder.Services.AddAntiforgery(options =>
+{
+    options.Cookie.Name = "__Host-PspCheckoutAntiforgery";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.Path = "/";
+    options.FormFieldName = "__RequestVerificationToken";
+});
 builder.Services.AddOpenApi();
 builder.Services.AddDbContext<PspDbContext>(options =>
     options.UseSqlServer(
@@ -30,6 +39,23 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<PspO
 builder.Services.AddOptions<PspOptions>()
     .Bind(builder.Configuration.GetSection(PspOptions.SectionName))
     .ValidateOnStart();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BankIntegrationOptions>,
+    BankIntegrationOptionsValidator>();
+builder.Services.AddOptions<BankIntegrationOptions>()
+    .Bind(builder.Configuration.GetSection(BankIntegrationOptions.SectionName))
+    .ValidateOnStart();
+builder.Services.AddHttpClient<BankApiClient>((services, client) =>
+{
+    var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BankIntegrationOptions>>().Value;
+    client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/", UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+    client.DefaultRequestHeaders.Add(BankApiClient.ApiKeyHeaderName, options.ApiKey);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    // Do not forward the bank API key to an origin returned in an HTTP redirect.
+    AllowAutoRedirect = false
+});
+builder.Services.AddScoped<PspBankPaymentService>();
 
 builder.Services
     .AddAuthentication(options =>

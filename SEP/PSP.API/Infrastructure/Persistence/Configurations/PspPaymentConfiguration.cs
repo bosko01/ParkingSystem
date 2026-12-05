@@ -11,7 +11,19 @@ public sealed class PspPaymentConfiguration : IEntityTypeConfiguration<PspPaymen
         builder.ToTable("PspPayments", "psp", table =>
         {
             table.HasCheckConstraint("CK_PspPayments_Amount_Positive", "[AmountMinor] > 0");
-            table.HasCheckConstraint("CK_PspPayments_Status", "[Status] IN (1, 2)");
+            table.HasCheckConstraint("CK_PspPayments_Status", "[Status] IN (1, 2, 3, 4)");
+            table.HasCheckConstraint(
+                "CK_PspPayments_BankInitializationStatus",
+                "[BankInitializationStatus] IN (0, 1, 2, 3, 4, 5)");
+            table.HasCheckConstraint(
+                "CK_PspPayments_BankInitializationData",
+                "([BankInitializationStatus] = 0 AND [BankStan] IS NULL AND [BankPspTimestampUtc] IS NULL AND [BankPaymentId] IS NULL) OR " +
+                "([BankInitializationStatus] <> 0 AND [BankStan] IS NOT NULL AND [BankPspTimestampUtc] IS NOT NULL AND " +
+                "(([BankInitializationStatus] = 4 AND [BankPaymentId] IS NOT NULL) OR " +
+                "([BankInitializationStatus] <> 4 AND [BankPaymentId] IS NULL)))");
+            table.HasCheckConstraint(
+                "CK_PspPayments_BankPaymentStatus",
+                "[LastBankPaymentStatus] IS NULL OR [LastBankPaymentStatus] IN (1, 2, 3)");
             table.HasCheckConstraint(
                 "CK_PspPayments_Currency_Uppercase",
                 "LEN([Currency]) = 3 AND [Currency] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^A-Z]%' ");
@@ -51,8 +63,16 @@ public sealed class PspPaymentConfiguration : IEntityTypeConfiguration<PspPaymen
         builder.Property(payment => payment.SuccessUrl).HasMaxLength(2048).IsRequired();
         builder.Property(payment => payment.FailedUrl).HasMaxLength(2048).IsRequired();
         builder.Property(payment => payment.ErrorUrl).HasMaxLength(2048).IsRequired();
+        builder.Property(payment => payment.BankInitializationStatus).HasConversion<int>().IsRequired();
+        builder.Property(payment => payment.BankStan).HasColumnType("varchar(12)").HasMaxLength(12);
+        builder.Property(payment => payment.BankPspTimestampUtc).HasColumnType("datetimeoffset(7)");
         builder.Property(payment => payment.BankPaymentId);
         builder.Property(payment => payment.BankPaymentUrl).HasMaxLength(2048);
+        builder.Property(payment => payment.BankFormExpiresAtUtc).HasColumnType("datetimeoffset(7)");
+        builder.Property(payment => payment.LastBankPaymentStatus).HasConversion<int?>();
+        builder.Property(payment => payment.GlobalTransactionId);
+        builder.Property(payment => payment.AcquirerTimestampUtc).HasColumnType("datetimeoffset(7)");
+        builder.Property(payment => payment.RowVersion).IsRowVersion();
 
         builder.HasIndex(payment => new { payment.MerchantId, payment.MerchantOrderId })
             .IsUnique()

@@ -56,8 +56,17 @@ namespace PSP.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("PspTransactionId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("AcquirerTimestampUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
                     b.Property<long>("AmountMinor")
                         .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("BankFormExpiresAtUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<int>("BankInitializationStatus")
+                        .HasColumnType("int");
 
                     b.Property<Guid?>("BankPaymentId")
                         .HasColumnType("uniqueidentifier");
@@ -65,6 +74,13 @@ namespace PSP.API.Infrastructure.Persistence.Migrations
                     b.Property<string>("BankPaymentUrl")
                         .HasMaxLength(2048)
                         .HasColumnType("nvarchar(2048)");
+
+                    b.Property<DateTimeOffset?>("BankPspTimestampUtc")
+                        .HasColumnType("datetimeoffset(7)");
+
+                    b.Property<string>("BankStan")
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
 
                     b.Property<string>("CheckoutTokenHash")
                         .IsRequired()
@@ -90,6 +106,12 @@ namespace PSP.API.Infrastructure.Persistence.Migrations
                         .HasMaxLength(2048)
                         .HasColumnType("nvarchar(2048)");
 
+                    b.Property<Guid?>("GlobalTransactionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("LastBankPaymentStatus")
+                        .HasColumnType("int");
+
                     b.Property<Guid>("MerchantId")
                         .HasColumnType("uniqueidentifier");
 
@@ -109,6 +131,12 @@ namespace PSP.API.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("char(64)")
                         .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<int>("Status")
                         .HasColumnType("int");
@@ -135,13 +163,19 @@ namespace PSP.API.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_PspPayments_Amount_Positive", "[AmountMinor] > 0");
 
+                            t.HasCheckConstraint("CK_PspPayments_BankInitializationData", "([BankInitializationStatus] = 0 AND [BankStan] IS NULL AND [BankPspTimestampUtc] IS NULL AND [BankPaymentId] IS NULL) OR ([BankInitializationStatus] <> 0 AND [BankStan] IS NOT NULL AND [BankPspTimestampUtc] IS NOT NULL AND (([BankInitializationStatus] = 4 AND [BankPaymentId] IS NOT NULL) OR ([BankInitializationStatus] <> 4 AND [BankPaymentId] IS NULL)))");
+
+                            t.HasCheckConstraint("CK_PspPayments_BankInitializationStatus", "[BankInitializationStatus] IN (0, 1, 2, 3, 4, 5)");
+
+                            t.HasCheckConstraint("CK_PspPayments_BankPaymentStatus", "[LastBankPaymentStatus] IS NULL OR [LastBankPaymentStatus] IN (1, 2, 3)");
+
                             t.HasCheckConstraint("CK_PspPayments_Currency_Uppercase", "LEN([Currency]) = 3 AND [Currency] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^A-Z]%' ");
 
                             t.HasCheckConstraint("CK_PspPayments_Expiry_AfterCreated", "[PaymentExpiresAtUtc] > [CreatedAtUtc]");
 
                             t.HasCheckConstraint("CK_PspPayments_HashFormats", "LEN([RequestFingerprint]) = 64 AND LEN([CheckoutTokenHash]) = 64");
 
-                            t.HasCheckConstraint("CK_PspPayments_Status", "[Status] IN (1, 2)");
+                            t.HasCheckConstraint("CK_PspPayments_Status", "[Status] IN (1, 2, 3, 4)");
                         });
                 });
 

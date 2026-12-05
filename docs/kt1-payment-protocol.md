@@ -124,3 +124,42 @@ sequenceDiagram
 - Sintetički PAN/ime/CVV testni skup i tačna pravila provere imena i formata.
 - Da li parking frontend u ovoj fazi postoji; trenutni obim obezbeđuje API i
   Identity tok, ne korisnički UI.
+
+## Checkpoint 4D-A — PSP → Bank integracija
+
+Ovaj blok povezuje postojeći PSP checkout sa postojećom bankarskom formom, bez
+Parking callback-a i bez aktiviranja ParkingSession.
+
+- Korisnik prvo otvara PSP checkout, a dugme šalje antiforgery-zaštićen POST na
+  isti `/checkout/{checkoutToken}` URL. Browser šalje samo antiforgery token;
+  iznos, valuta, bankarski `MERCHANT_ID`, `STAN` i vremena uzimaju se iz PSP
+  konfiguracije i sačuvanog `PspPayment` zapisa.
+- PSP poziva `POST /api/bank/payments/initialize` sa `X-Bank-Api-Key`, bankarskim
+  `MERCHANT_ID`, PSP transaction ID-jem, stabilnim `STAN`/`PSP_TIMESTAMP`,
+  zaključanim `AmountMinor`/`Currency` i rokom PSP transakcije.
+- PSP prvo upisuje stabilne podatke za bankarski zahtev. `RowVersion` rešava
+  konkurentno upisivanje; `Bank.API` koristi jedinstvenost po PSP transaction
+  ID-ju i fingerprint zahteva. Nijedan SQL transaction nije otvoren tokom HTTP
+  poziva.
+- `PAYMENT_ID` se čuva uz PSP zapis. Tokenizovani `PAYMENT_URL` koristi se samo
+  za redirect i ne čuva se ni u bazi ni u logovima. Ponovljeni zahtev šalje
+  identičan bankarski payload, pa Bank.API vraća isti form URL.
+- Timeout, HTTP 5xx ili neispravan odgovor ne znače neuspešno plaćanje. PSP
+  beleži `Unknown` ili `TemporarilyUnavailable` i ponavlja samo istu inicijalnu
+  poruku sa istim PSP transaction ID-jem, STAN-om, timestamp-om, iznosom,
+  valutom i rokom. HTTP 409 od banke takođe ostaje nerešen konflikt.
+- Merchant `GET /api/psp/transactions/{pspTransactionId}` autentifikovano čita
+  `GET /api/bank/payments/{paymentId}` i sinhronizuje samo bankarski odgovor koji
+  se poklapa po PAYMENT_ID, PSP transaction ID-ju, iznosu i valuti. `Reserved`
+  mora imati GUID `GLOBAL_TRANSACTION_ID` i `ACQUIRER_TIMESTAMP`; sentinel
+  `!LEGACY!` se odbacuje. Browser redirect nikada nije potvrda rezervacije.
+- `PspPaymentStatus` sada čuva `Pending`, `Expired`, `Reserved` ili `Declined`;
+  odvojeni `BankInitializationStatus` razlikuje `InProgress`, `Unknown`,
+  `TemporarilyUnavailable`, `Initialized` i definitivno odbijenu
+  inicijalizaciju. Bankarska forma ostaje odgovorna za `AwaitingCardEntry`,
+  `Reserved` i `Declined`.
+- PSP šema se proširuje migracijom `AddBankPaymentIntegration`. Integracija
+  koristi `BankIntegration:BaseUrl`, `MerchantId` i `TimeoutSeconds` iz
+  konfiguracije, a `BankIntegration:ApiKey` iz User Secrets ili environment
+  promenljive. Nije dodat PSP → Parking callback, refundacija ni aktivacija
+  parking sesije.
